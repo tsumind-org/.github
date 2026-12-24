@@ -4,7 +4,7 @@
 
 Organization-wide defaults for [tsumind-org](https://github.com/tsumind-org) (TsuMIND): the profile shown on the organization page
 (`profile/README.md`) and the community health files (code of conduct, contributing guide, security policy, support,
-issue and pull request templates, funding link) that GitHub applies to every repository without its own copy.
+issue and pull request templates) that GitHub applies to every repository without its own copy.
 
 ## Workflow dùng chung
 
