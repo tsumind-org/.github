@@ -13,8 +13,7 @@
   <a href="https://tsumind.com">tsumind.com</a> ·
   <a href="https://tsumind.com/apps">App directory</a> ·
   <a href="https://tsumind.com/docs">Docs</a> ·
-  <a href="https://tsumind.com/security">Security</a> ·
-  <a href="https://tsumind.com/ung-ho">Support the project</a>
+  <a href="https://tsumind.com/security">Security</a>
 </p>
 
 ## Install with one command

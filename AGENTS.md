@@ -1,7 +1,7 @@
 # AGENTS.md - `tsumind-org/.github`
 
 Repo hồ sơ tổ chức TsuMIND: trang hồ sơ org (`profile/README.md`), tệp cộng đồng mặc định (CODE_OF_CONDUCT, CONTRIBUTING,
-SECURITY, SUPPORT, mẫu issue/PR, FUNDING) và workflow dùng chung `virustotal.yml`. Không có mã chạy được, không phát hành.
+SECURITY, SUPPORT, mẫu issue/PR) và workflow dùng chung `virustotal.yml`. Không có mã chạy được, không phát hành.
 Bản sao thư mục trên máy: `~/projects/tsudev-org-dotgithub` (tên thư mục cũ, đổi theo ADR-0010 của bộ quy ước). <!-- TMNC-EXCEPTION: đường dẫn thư mục máy, phiên điều phối đổi theo ADR-0010 -->
 
 ## Bắt buộc đọc
