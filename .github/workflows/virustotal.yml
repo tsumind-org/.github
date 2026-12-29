@@ -92,7 +92,8 @@ jobs:
 
           API=https://www.virustotal.com/api/v3
           # Khoá đi qua stdin (-H @-), không nằm trên dòng lệnh.
-          vt() { sleep 16; curl -sS --proto '=https' --retry 3 --retry-delay 20 -H @- "$@" <<<"x-apikey: $VT_API_KEY"; }
+          # --fail: thân của lượt lỗi (429, 5xx) không được lẫn vào JSON của lượt thử lại, nếu không tệp có cờ có thể bị đọc thành sạch.
+          vt() { sleep 16; curl -sS --fail --proto '=https' --retry 3 --retry-delay 20 -H @- "$@" <<<"x-apikey: $VT_API_KEY"; }
           kq="$RUNNER_TEMP/vt-kq.json"
           # Tên hãng + nhận diện của các engine gắn cờ (cần để nộp báo nhầm). Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log.
           ten_hang() {
@@ -110,6 +111,15 @@ jobs:
 
           shopt -s nullglob
           rows=() ; flagged=0
+          # Thấy cờ là đưa về nháp ngay: lỗi ở tệp sau hay ở bước ghi bảng không được làm mất hành động này.
+          danh_dau() {
+            (( flagged )) && return 0
+            flagged=1
+            echo "flagged=true" >> "$GITHUB_OUTPUT"
+            [[ "$DRAFT_ON_FLAG" == "true" ]] || return 0
+            gh release edit "$TAG" -R "$REPO" --draft=true
+            echo "::error::Release $TAG đã đưa về NHÁP. Nộp báo nhầm theo DISTRIBUTION_TRUST.md mục 3, ghi vào docs/store/antivirus.md."
+          }
           for f in *; do
             case "$f" in
               SHA256SUMS*|*.sigstore.json|*.intoto.jsonl|*.spdx.json|*.cdx.json|*.sig|*.asc) continue ;;
@@ -130,7 +140,7 @@ jobs:
               else
                 url="$API/files"
               fi
-              aid=$(vt -F "file=@$f" "$url" | jq -r '.data.id // empty')
+              aid=$(vt -F "file=@$f" "$url" | jq -r '.data.id // empty') || aid=''
               [[ -n "$aid" ]] || { echo "::error::Không tải được $f lên VirusTotal."; exit 1; }
               deadline=$(( $(date +%s) + WAIT_MIN*60 ))
               until [[ "$(vt "$API/analyses/$aid" | jq -r '.data.attributes.status')" == "completed" ]]; do
@@ -143,9 +153,13 @@ jobs:
 
             mal=$(jq '.malicious // 0' <<<"$stats"); sus=$(jq '.suspicious // 0' <<<"$stats")
             tot=$(jq '[.[]] | add // 0' <<<"$stats")
+            # Không đọc được số đếm thì dừng đỏ, không bao giờ coi là sạch.
+            [[ "$mal" =~ ^[0-9]+$ && "$sus" =~ ^[0-9]+$ && "$tot" =~ ^[1-9][0-9]*$ ]] \
+              || { echo "::error::Kết quả VirusTotal của $f không đọc được ($link)."; exit 1; }
             if (( mal + sus > 0 )); then
-              flagged=1
-              hang=$(ten_hang)
+              danh_dau
+              hang=$(ten_hang) || hang=''
+              hang=${hang//$'\n'/ }; hang=${hang:-không rõ hãng}
               echo "::error::$f bị $mal engine gắn cờ độc hại, $sus nghi ngờ: $hang - $link"
               rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot: $hang | [báo cáo]($link) |")
             else
@@ -178,12 +192,5 @@ jobs:
             gh release edit "$TAG" -R "$REPO" --notes-file "$RUNNER_TEMP/body.md"
           fi
 
-          if (( flagged )); then
-            echo "flagged=true" >> "$GITHUB_OUTPUT"
-            if [[ "$DRAFT_ON_FLAG" == "true" ]]; then
-              gh release edit "$TAG" -R "$REPO" --draft=true
-              echo "::error::Release $TAG đã đưa về NHÁP. Nộp báo nhầm theo DISTRIBUTION_TRUST.md mục 3, ghi vào logs/."
-            fi
-            exit 1
-          fi
+          if (( flagged )); then exit 1; fi
           echo "flagged=false" >> "$GITHUB_OUTPUT"
