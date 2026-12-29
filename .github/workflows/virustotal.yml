@@ -117,7 +117,11 @@ jobs:
             flagged=1
             echo "flagged=true" >> "$GITHUB_OUTPUT"
             [[ "$DRAFT_ON_FLAG" == "true" ]] || return 0
-            gh release edit "$TAG" -R "$REPO" --draft=true
+            if ! gh release edit "$TAG" -R "$REPO" --draft=true; then
+              sleep 10
+              gh release edit "$TAG" -R "$REPO" --draft=true \
+                || { echo "::error::KHÔNG đưa được Release $TAG về nháp - có thể vẫn đang công khai, xử lý tay ngay."; return 0; }
+            fi
             echo "::error::Release $TAG đã đưa về NHÁP. Nộp báo nhầm theo DISTRIBUTION_TRUST.md mục 3, ghi vào docs/store/antivirus.md."
           }
           for f in *; do
@@ -157,10 +161,10 @@ jobs:
             [[ "$mal" =~ ^[0-9]+$ && "$sus" =~ ^[0-9]+$ && "$tot" =~ ^[1-9][0-9]*$ ]] \
               || { echo "::error::Kết quả VirusTotal của $f không đọc được ($link)."; exit 1; }
             if (( mal + sus > 0 )); then
-              danh_dau
               hang=$(ten_hang) || hang=''
               hang=${hang//$'\n'/ }; hang=${hang:-không rõ hãng}
               echo "::error::$f bị $mal engine gắn cờ độc hại, $sus nghi ngờ: $hang - $link"
+              danh_dau
               rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot: $hang | [báo cáo]($link) |")
             else
               rows+=("| \`$f\` | 0 / $tot | [báo cáo]($link) |")
