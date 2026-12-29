@@ -24,3 +24,4 @@
   gộp không Approve vì ruleset đòi 0 người duyệt và lệnh Approve `nguoi-duyet` bị lớp quyền Claude Code chặn. Sau RQ1: code scanning mở 2
   (Code-Review, Branch-Protection - chờ ruleset ADR-0011), PR Dependabot 0. Phiếu gửi: KN-0015 (tsumind-standards), LO-0008 (linux-packages).
 - 04/12/2026 - Phase HH: hồ sơ OpenSSF 17469 tạo + điền + nộp (chủ dự án ủy quyền nộp trong phiên) ⇒ passing 100%.
+- 30/12/2026 - `virustotal.yml` ghi thêm tên hãng và nhận diện của engine gắn cờ (HD-0318); khoá VirusTotal đi qua stdin. Đầu vào/đầu ra không đổi; repo gọi nâng SHA ghim ở lần phát hành kế.

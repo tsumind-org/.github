@@ -91,7 +91,17 @@ jobs:
           fi
 
           API=https://www.virustotal.com/api/v3
-          vt() { sleep 16; curl -sS --retry 3 --retry-delay 20 -H "x-apikey: $VT_API_KEY" "$@"; }
+          # Khoá đi qua stdin (-H @-), không nằm trên dòng lệnh.
+          vt() { sleep 16; curl -sS --proto '=https' --retry 3 --retry-delay 20 -H @- "$@" <<<"x-apikey: $VT_API_KEY"; }
+          kq="$RUNNER_TEMP/vt-kq.json"
+          # Tên hãng + nhận diện của các engine gắn cờ (cần để nộp báo nhầm). Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log.
+          ten_hang() {
+            jq -r '
+              def sach: tostring | gsub("[^A-Za-z0-9 ._:!/()-]"; "_") | .[:80];
+              [ (.data.attributes.last_analysis_results // {}) | to_entries[]
+                | select(.value.category == "malicious" or .value.category == "suspicious")
+                | "\(.key | sach) (\(.value.result // "-" | sach))" ] | sort | join(", ")' "$kq"
+          }
 
           mkdir -p "$RUNNER_TEMP/vt" && cd "$RUNNER_TEMP/vt"
           args=()
@@ -108,7 +118,8 @@ jobs:
             size=$(stat -c %s "$f")
             link="https://www.virustotal.com/gui/file/$sha"
 
-            stats=$(vt "$API/files/$sha" | jq -c '.data.attributes.last_analysis_stats // empty' || true)
+            vt "$API/files/$sha" > "$kq" || true
+            stats=$(jq -c '.data.attributes.last_analysis_stats // empty' "$kq" || true)
             if [[ -z "$stats" || "$(jq '[.[]] | add // 0' <<<"$stats")" == "0" ]]; then
               if (( size > 650*1024*1024 )); then
                 echo "::warning::$f lớn hơn 650 MB - VirusTotal không nhận, bỏ qua."
@@ -126,15 +137,17 @@ jobs:
                 (( $(date +%s) < deadline )) || { echo "::error::Hết giờ chờ VirusTotal cho $f ($link)."; exit 1; }
                 sleep 30
               done
-              stats=$(vt "$API/files/$sha" | jq -c '.data.attributes.last_analysis_stats')
+              vt "$API/files/$sha" > "$kq"
+              stats=$(jq -c '.data.attributes.last_analysis_stats' "$kq")
             fi
 
             mal=$(jq '.malicious // 0' <<<"$stats"); sus=$(jq '.suspicious // 0' <<<"$stats")
             tot=$(jq '[.[]] | add // 0' <<<"$stats")
             if (( mal + sus > 0 )); then
               flagged=1
-              echo "::error::$f bị $mal engine gắn cờ độc hại, $sus nghi ngờ: $link"
-              rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot | [báo cáo]($link) |")
+              hang=$(ten_hang)
+              echo "::error::$f bị $mal engine gắn cờ độc hại, $sus nghi ngờ: $hang - $link"
+              rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot: $hang | [báo cáo]($link) |")
             else
               rows+=("| \`$f\` | 0 / $tot | [báo cáo]($link) |")
             fi
