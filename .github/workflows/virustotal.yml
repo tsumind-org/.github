@@ -54,7 +54,7 @@ on:
         required: false
     outputs:
       flagged:
-        description: '"true" nếu có tệp bị gắn cờ, "false" nếu sạch, "skipped" nếu chưa có khoá.'
+        description: '"true" nếu có tệp bị gắn cờ, "false" nếu sạch, "skipped" nếu chưa có khoá hoặc có tệp quá 650 MB không quét được.'
         value: ${{ jobs.scan.outputs.flagged }}
 
 permissions: {}
@@ -117,7 +117,7 @@ jobs:
           gh release download "$TAG" -R "$REPO" "${args[@]}" --clobber
 
           shopt -s nullglob
-          rows=() ; flagged=0
+          rows=() ; flagged=0 ; thieu=0 ; bo_qua=0
           # Thấy cờ là đưa về nháp ngay: lỗi ở tệp sau hay ở bước ghi bảng không được làm mất hành động này.
           danh_dau() {
             (( flagged )) && return 0
@@ -146,6 +146,7 @@ jobs:
             if [[ "$(so_co "$stats")" == "0" && "$(so_ket_luan "$stats")" -lt "$TOI_THIEU" ]]; then
               if (( size > 650*1024*1024 )); then
                 echo "::warning::$f lớn hơn 650 MB - VirusTotal không nhận, bỏ qua."
+                bo_qua=1
                 rows+=("| \`$f\` | - | quá 650 MB, không quét |"); continue
               fi
               if (( size > 32*1024*1024 )); then
@@ -178,7 +179,9 @@ jobs:
               rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot: $hang | [báo cáo]($link) |")
             elif (( tot < TOI_THIEU )); then
               echo "::error::Chỉ $tot engine cho kết luận về $f (cần ít nhất $TOI_THIEU), chưa thể coi là sạch - chạy lại sau ($link)."
-              exit 1
+              # Quét nốt các tệp còn lại và ghi bảng, rồi mới dừng đỏ ở cuối.
+              thieu=1
+              rows+=("| \`$f\` | chưa đủ kết quả ($tot engine) | [báo cáo]($link) |")
             else
               rows+=("| \`$f\` | 0 / $tot | [báo cáo]($link) |")
             fi
@@ -209,5 +212,7 @@ jobs:
             gh release edit "$TAG" -R "$REPO" --notes-file "$RUNNER_TEMP/body.md"
           fi
 
-          if (( flagged )); then exit 1; fi
+          if (( flagged || thieu )); then exit 1; fi
+          # Có tệp không quét được thì không trả "false": nơi gọi coi "false" là mọi tệp đều sạch.
+          if (( bo_qua )); then echo "flagged=skipped" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "flagged=false" >> "$GITHUB_OUTPUT"
