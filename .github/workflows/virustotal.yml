@@ -54,7 +54,7 @@ on:
         required: false
     outputs:
       flagged:
-        description: '"true" nếu có tệp bị gắn cờ, "false" nếu sạch, "skipped" nếu chưa có khoá.'
+        description: '"true" nếu có tệp bị gắn cờ, "false" nếu sạch, "skipped" nếu chưa có khoá hoặc có tệp quá 650 MB không quét được.'
         value: ${{ jobs.scan.outputs.flagged }}
 
 permissions: {}
@@ -95,14 +95,21 @@ jobs:
           # --fail: thân của lượt lỗi (429, 5xx) không được lẫn vào JSON của lượt thử lại, nếu không tệp có cờ có thể bị đọc thành sạch.
           vt() { sleep 16; curl -sS --fail --proto '=https' --retry 3 --retry-delay 20 -H @- "$@" <<<"x-apikey: $VT_API_KEY"; }
           kq="$RUNNER_TEMP/vt-kq.json"
-          # Tên hãng + nhận diện của các engine gắn cờ (cần để nộp báo nhầm). Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log.
+          # Tên hãng + nhận diện của các engine gắn cờ (cần để nộp báo nhầm). Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log,
+          # và phá "//", "www." để GitHub không tự biến tên nhận diện thành liên kết trong ghi chú phát hành.
           ten_hang() {
             jq -r '
-              def sach: tostring | gsub("[^A-Za-z0-9 ._:!/()-]"; "_") | .[:80];
+              def sach: tostring | gsub("[^A-Za-z0-9 ._:!/()-]"; "_")
+                | gsub("//+"; "/") | gsub("www\\."; "www_"; "i") | .[:80];
               [ (.data.attributes.last_analysis_results // {}) | to_entries[]
                 | select(.value.category == "malicious" or .value.category == "suspicious")
                 | "\(.key | sach) (\(.value.result // "-" | sach))" ] | sort | join(", ")' "$kq"
           }
+
+          # Số engine ĐÃ cho kết luận. timeout, failure, type-unsupported không phải kết luận nên không được tính là sạch.
+          so_co() { jq '(.malicious // 0) + (.suspicious // 0)' <<<"$1"; }
+          so_ket_luan() { jq '(.malicious // 0) + (.suspicious // 0) + (.undetected // 0) + (.harmless // 0)' <<<"$1"; }
+          TOI_THIEU=30
 
           mkdir -p "$RUNNER_TEMP/vt" && cd "$RUNNER_TEMP/vt"
           args=()
@@ -110,7 +117,7 @@ jobs:
           gh release download "$TAG" -R "$REPO" "${args[@]}" --clobber
 
           shopt -s nullglob
-          rows=() ; flagged=0
+          rows=() ; flagged=0 ; thieu=0 ; bo_qua=0
           # Thấy cờ là đưa về nháp ngay: lỗi ở tệp sau hay ở bước ghi bảng không được làm mất hành động này.
           danh_dau() {
             (( flagged )) && return 0
@@ -134,9 +141,12 @@ jobs:
 
             vt "$API/files/$sha" > "$kq" || true
             stats=$(jq -c '.data.attributes.last_analysis_stats // empty' "$kq" || true)
-            if [[ -z "$stats" || "$(jq '[.[]] | add // 0' <<<"$stats")" == "0" ]]; then
+            stats=${stats:-null}
+            # Chưa có kết quả, hoặc quá ít engine kết luận mà chưa ai gắn cờ: gửi quét mới. Đã có cờ thì giữ kết quả đó.
+            if [[ "$(so_co "$stats")" == "0" && "$(so_ket_luan "$stats")" -lt "$TOI_THIEU" ]]; then
               if (( size > 650*1024*1024 )); then
                 echo "::warning::$f lớn hơn 650 MB - VirusTotal không nhận, bỏ qua."
+                bo_qua=1
                 rows+=("| \`$f\` | - | quá 650 MB, không quét |"); continue
               fi
               if (( size > 32*1024*1024 )); then
@@ -151,12 +161,13 @@ jobs:
                 (( $(date +%s) < deadline )) || { echo "::error::Hết giờ chờ VirusTotal cho $f ($link)."; exit 1; }
                 sleep 30
               done
-              vt "$API/files/$sha" > "$kq"
-              stats=$(jq -c '.data.attributes.last_analysis_stats' "$kq")
+              vt "$API/files/$sha" > "$kq" || true
+              stats=$(jq -c '.data.attributes.last_analysis_stats // empty' "$kq" || true)
+              stats=${stats:-null}
             fi
 
             mal=$(jq '.malicious // 0' <<<"$stats"); sus=$(jq '.suspicious // 0' <<<"$stats")
-            tot=$(jq '[.[]] | add // 0' <<<"$stats")
+            tot=$(so_ket_luan "$stats")
             # Không đọc được số đếm thì dừng đỏ, không bao giờ coi là sạch.
             [[ "$mal" =~ ^[0-9]+$ && "$sus" =~ ^[0-9]+$ && "$tot" =~ ^[1-9][0-9]*$ ]] \
               || { echo "::error::Kết quả VirusTotal của $f không đọc được ($link)."; exit 1; }
@@ -166,6 +177,11 @@ jobs:
               echo "::error::$f bị $mal engine gắn cờ độc hại, $sus nghi ngờ: $hang - $link"
               danh_dau
               rows+=("| \`$f\` | ⚠ $mal độc hại, $sus nghi ngờ / $tot: $hang | [báo cáo]($link) |")
+            elif (( tot < TOI_THIEU )); then
+              echo "::error::Chỉ $tot engine cho kết luận về $f (cần ít nhất $TOI_THIEU), chưa thể coi là sạch - chạy lại sau ($link)."
+              # Quét nốt các tệp còn lại và ghi bảng, rồi mới dừng đỏ ở cuối.
+              thieu=1
+              rows+=("| \`$f\` | chưa đủ kết quả ($tot engine) | [báo cáo]($link) |")
             else
               rows+=("| \`$f\` | 0 / $tot | [báo cáo]($link) |")
             fi
@@ -196,5 +212,7 @@ jobs:
             gh release edit "$TAG" -R "$REPO" --notes-file "$RUNNER_TEMP/body.md"
           fi
 
-          if (( flagged )); then exit 1; fi
+          if (( flagged || thieu )); then exit 1; fi
+          # Có tệp không quét được thì không trả "false": nơi gọi coi "false" là mọi tệp đều sạch.
+          if (( bo_qua )); then echo "flagged=skipped" >> "$GITHUB_OUTPUT"; exit 0; fi
           echo "flagged=false" >> "$GITHUB_OUTPUT"
