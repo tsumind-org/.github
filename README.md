@@ -11,6 +11,7 @@ issue and pull request templates) that GitHub applies to every repository withou
 | Tệp | Việc | Cách gọi |
 | --- | --- | --- |
 | `.github/workflows/virustotal.yml` | Quét tệp của một Release trên VirusTotal, ghi link báo cáo vào Release notes, có engine gắn cờ ⇒ Release về nháp (`DISTRIBUTION_TRUST.md` mục 3). Chưa có `VT_API_KEY` ⇒ bỏ qua, không chặn. | `uses: tsumind-org/.github/.github/workflows/virustotal.yml@<SHA>` - ví dụ đầy đủ ở đầu tệp |
+| `.github/workflows/virustotal-do-lai.yml` | Đo lại các tệp của một Release đã có trên VirusTotal, ghi tên hãng còn gắn cờ. Chỉ đọc, không sửa Release; job xanh nghĩa là đo xong, không phải hết cờ. Đo mọi tệp của Release nên repo chỉ quét một phần tệp (`patterns` hẹp) sẽ đỏ ở tệp chưa từng quét. | `uses: tsumind-org/.github/.github/workflows/virustotal-do-lai.yml@<SHA>` |
 
 Workflow ký iOS + TestFlight (`apple-ios-testflight.yml`) đã gỡ ngày 04/12/2026 vì iOS/macOS đang DỪNG theo ADR-0009 của bộ quy ước;
 cách khôi phục ở [`docs/adr/0001-go-workflow-ios-testflight.md`](docs/adr/0001-go-workflow-ios-testflight.md).

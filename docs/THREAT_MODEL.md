@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `profile/README.md` (trang org công khai), tệp cộng đồng mặc định | Liên kết bị tráo sang trang lừa đảo, lệnh cài độc | Chỉ liên kết `https://tsumind.com`/`tsumind-org`; lệnh cài trỏ script có `.sha256` công khai; PR qua CI + người duyệt |
 | `.github/workflows/virustotal.yml` (workflow dùng chung) | Repo gọi bị chèn mã qua workflow dùng chung | Repo gọi ghim SHA đầy đủ; `permissions: {}` ở gốc, job chỉ `contents: write`; action ghim SHA; Dependabot nâng SHA |
+| `.github/workflows/virustotal-do-lai.yml` (workflow dùng chung) | Như trên; chuỗi từ VirusTotal chèn vào bảng, log | Repo gọi ghim SHA đầy đủ; job chỉ `contents: read`, không dùng action ngoài; khoá đi qua stdin; lọc ký tự trước khi in |
 | `scorecard.yml` | Token ghi SARIF bị lạm dụng | Chỉ `security-events: write` + `id-token: write` ở job, chạy trên `main`/lịch |
 
 Không có mã chạy được, không phát hành, không dữ liệu người dùng, không bí mật trong repo (gitleaks + tsuguard toàn lịch sử: 0, đo 04/12/2026).

@@ -1,0 +1,168 @@
+name: VirusTotal đo lại (dùng chung)
+
+# Workflow DÙNG CHUNG (workflow_call): đo lại các tệp ĐÃ có trên VirusTotal và ghi tên hãng gắn cờ, để theo dõi báo nhầm.
+# Chỉ đọc: không tải tệp lên, không sửa Release. Chuẩn: tsumind-standards `docs/DISTRIBUTION_TRUST.md` mục 3 (phiếu HD-0318).
+#
+# Cách gọi (tệp .github/workflows/virustotal-do-lai.yml của repo app):
+#
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         tag: { description: Thẻ Release cần đo lại, required: true, type: string }
+#   permissions: {}
+#   jobs:
+#     do-lai:
+#       permissions:
+#         contents: read
+#       uses: tsumind-org/.github/.github/workflows/virustotal-do-lai.yml@<SHA ghim>
+#       with:
+#         tag: ${{ inputs.tag }}
+#       secrets:
+#         VT_API_KEY: ${{ secrets.VT_API_KEY }}
+#
+# Job XANH nghĩa là đo xong, KHÔNG có nghĩa là hết cờ: xem bảng ở phần tóm tắt hoặc output `flagged`.
+# Mã băm lấy từ trường `digest` của Release nên không phải tải tệp về. API miễn phí 4 lượt/phút ⇒ giãn 16 giây/lượt.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Thẻ Release đã công bố; đo mọi tệp trừ tệp kiểm, chứng thực, SBOM.
+        required: true
+        type: string
+      phan-tich-lai:
+        description: Yêu cầu VirusTotal phân tích lại trước khi đọc (số cũ không cho biết hãng đã gỡ cờ hay chưa).
+        required: false
+        type: boolean
+        default: true
+    secrets:
+      VT_API_KEY:
+        required: true
+    outputs:
+      flagged:
+        description: '"true" nếu còn tệp bị gắn cờ, "false" nếu mọi tệp đều sạch, "unknown" nếu có tệp chưa đo được.'
+        value: ${{ jobs.do-lai.outputs.flagged }}
+
+permissions: {}
+
+jobs:
+  do-lai:
+    name: Đo lại VirusTotal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      flagged: ${{ steps.do.outputs.flagged }}
+    steps:
+      - name: Đo lại các tệp của Release
+        id: do
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          PHAN_TICH_LAI: ${{ inputs.phan-tich-lai }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${VT_API_KEY:-}" ]] || { echo "::error::Thiếu secret VT_API_KEY."; exit 1; }
+          API=https://www.virustotal.com/api/v3
+          # Số engine kết luận tối thiểu để coi là sạch, giống virustotal.yml.
+          TOI_THIEU=30
+          kq="$RUNNER_TEMP/kq.json"
+          # Khoá đi qua stdin (-H @-), không nằm trên dòng lệnh. Đặt mã HTTP vào $ma; thân chỉ được dùng khi mã là 200.
+          # Xoá thân cũ trước mỗi lượt và bỏ mã 200 khi curl lỗi: máy chủ đứt sau header thì không được đọc nhầm số của tệp trước.
+          vt() {
+            sleep 16
+            : > "$kq"
+            ma=$(curl -sS --fail --proto '=https' --max-time 60 --retry 3 --retry-delay 20 -o "$kq" -w '%{http_code}' -H @- "$@" \
+              <<<"x-apikey: $VT_API_KEY") || { if [[ "$ma" == 200 ]]; then ma='200, đứt kết nối'; fi; }
+          }
+
+          # Thẻ rỗng thì gh trả về bản mới nhất, thẻ bắt đầu bằng "-" thì bị hiểu là cờ lệnh.
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] || { echo "::error::Thẻ Release không hợp lệ."; exit 1; }
+          gh release view "$TAG" -R "$REPO" --json assets > "$RUNNER_TEMP/release.json"
+          jq -r '.assets[]
+            | select(.name | test("^SHA256SUMS(-[a-z]+)?(\\.txt)?$|\\.(sigstore\\.json|intoto\\.jsonl|spdx\\.json|cdx\\.json|sig|asc)$") | not)
+            | "\(.name)\t\(.digest // "")"' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/tep.tsv"
+          ten=() ; bam=() ; viec=() ; hong=0
+          while IFS=$'\t' read -r n d; do
+            d=${d#sha256:}
+            [[ "$n" =~ ^[A-Za-z0-9._+-]+$ && "$d" =~ ^[0-9a-f]{64}$ ]] \
+              || { echo "::error::Tên tệp hoặc mã băm trong Release không hợp lệ."; exit 1; }
+            ten+=("$n") ; bam+=("$d")
+          done < "$RUNNER_TEMP/tep.tsv"
+          (( ${#ten[@]} )) || { echo "::error::Release không có tệp nào để đo."; exit 1; }
+
+          # Gửi yêu cầu phân tích lại cho mọi tệp trước rồi mới chờ, để các lượt phân tích chạy song song phía VirusTotal.
+          for i in "${!ten[@]}"; do
+            viec[i]=''
+            [[ "$PHAN_TICH_LAI" == "true" ]] || continue
+            vt -X POST "$API/files/${bam[i]}/analyse"
+            case "$ma" in
+              200) viec[i]=$(jq -r '.data.id // empty' "$kq") || viec[i]=''
+                   [[ "${viec[i]}" =~ ^[A-Za-z0-9_=-]+$ ]] || viec[i]='loi' ;;
+              404) viec[i]='chua-co' ;;
+              *) viec[i]='loi' ;;
+            esac
+          done
+
+          han=$(( $(date +%s) + 1500 ))
+          dong=() ; co=0
+          for i in "${!ten[@]}"; do
+            link="https://www.virustotal.com/gui/file/${bam[i]}"
+            ghi_chu='' ; xong=''
+            case "${viec[i]}" in
+              '') ;;
+              chua-co) hong=1; dong+=("| \`${ten[i]}\` | chưa từng quét | - | - |"); continue ;;
+              loi) ghi_chu='không yêu cầu phân tích lại được' ;;
+              *)
+                while :; do
+                  vt "$API/analyses/${viec[i]}"
+                  if [[ "$ma" == 200 && "$(jq -r '.data.attributes.status' "$kq")" == completed ]]; then xong=1; break; fi
+                  (( $(date +%s) < han )) || { ghi_chu='hết giờ chờ phân tích lại'; break; }
+                done ;;
+            esac
+            # Lượt phân tích đã xong thì đọc số ngay từ nó: hồ sơ tệp có thể chưa kịp cập nhật và còn trả số cũ.
+            [[ -n "$xong" ]] || vt "$API/files/${bam[i]}"
+            if [[ "$ma" == 404 ]]; then hong=1; dong+=("| \`${ten[i]}\` | chưa từng quét | - | - |"); continue; fi
+            so=''
+            if [[ "$ma" == 200 ]]; then
+              # Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log.
+              IFS=$'\t' read -r so tong ngay hang < <(jq -r '
+                def sach: tostring | gsub("[^A-Za-z0-9 ._:!/()-]"; "_") | gsub("//+"; "/") | gsub("www\\."; "www_"; "i") | .[:80];
+                .data.attributes
+                | {s: (.last_analysis_stats // .stats), r: (.last_analysis_results // .results), d: (.last_analysis_date // .date)} as $a
+                | $a.s as $s
+                | (($s.malicious // 0) + ($s.suspicious // 0)) as $co
+                | ([ ($a.r // {}) | to_entries | .[]
+                     | select(.value.category == "malicious" or .value.category == "suspicious")
+                     | "\(.key | sach) (\(.value.result // "-" | sach))" ] | sort | join(", ")) as $hang
+                | "\($co)\t\($co + ($s.undetected // 0) + ($s.harmless // 0))\t\($a.d | strftime("%H:%M %d/%m/%Y UTC"))\t\(if $hang == "" then "-" else $hang end)"
+              ' "$kq") || true
+            fi
+            # Không đọc được số đếm thì là đo hỏng, không bao giờ coi là sạch.
+            if ! [[ "$so" =~ ^[0-9]+$ && "$tong" =~ ^[0-9]+$ ]]; then
+              hong=1; dong+=("| [\`${ten[i]}\`]($link) | không đọc được (HTTP ${ma:-?}) | - | - |"); continue
+            fi
+            if [[ -n "$ghi_chu" ]]; then hong=1; ngay="$ngay (số cũ: $ghi_chu)"; fi
+            if (( so > 0 )); then
+              co=1; echo "::warning::${ten[i]}: $so hãng gắn cờ: $hang"
+            elif (( tong < TOI_THIEU )); then
+              hong=1; hang='chưa đủ kết quả'
+            fi
+            dong+=("| [\`${ten[i]}\`]($link) | $so / $tong | $hang | $ngay |")
+          done
+
+          {
+            echo "### VirusTotal đo lại: $TAG"
+            echo
+            echo "| Tệp | Gắn cờ | Hãng | Phân tích lúc |"
+            echo "| --- | --- | --- | --- |"
+            printf '%s\n' "${dong[@]}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( co )); then f=true; elif (( hong )); then f=unknown; else f=false; fi
+          echo "flagged=$f" >> "$GITHUB_OUTPUT"
+          # Tệp chưa đo được là phép đo hỏng, không được xanh.
+          if (( hong )); then echo "::error::Có tệp chưa đo được, xem bảng."; exit 1; fi
