@@ -72,15 +72,19 @@ jobs:
           TOI_THIEU=30
           kq="$RUNNER_TEMP/kq.json"
           # Khoá đi qua stdin (-H @-), không nằm trên dòng lệnh. Đặt mã HTTP vào $ma; thân chỉ được dùng khi mã là 200.
+          # Xoá thân cũ trước mỗi lượt và bỏ mã 200 khi curl lỗi: máy chủ đứt sau header thì không được đọc nhầm số của tệp trước.
           vt() {
             sleep 16
+            : > "$kq"
             ma=$(curl -sS --fail --proto '=https' --max-time 60 --retry 3 --retry-delay 20 -o "$kq" -w '%{http_code}' -H @- "$@" \
-              <<<"x-apikey: $VT_API_KEY") || true
+              <<<"x-apikey: $VT_API_KEY") || { if [[ "$ma" == 200 ]]; then ma='200, đứt kết nối'; fi; }
           }
 
+          # Thẻ rỗng thì gh trả về bản mới nhất, thẻ bắt đầu bằng "-" thì bị hiểu là cờ lệnh.
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._/+-]*$ ]] || { echo "::error::Thẻ Release không hợp lệ."; exit 1; }
           gh release view "$TAG" -R "$REPO" --json assets > "$RUNNER_TEMP/release.json"
           jq -r '.assets[]
-            | select(.name | test("^SHA256SUMS|\\.(sigstore\\.json|intoto\\.jsonl|spdx\\.json|cdx\\.json|sig|asc)$") | not)
+            | select(.name | test("^SHA256SUMS(-[a-z]+)?(\\.txt)?$|\\.(sigstore\\.json|intoto\\.jsonl|spdx\\.json|cdx\\.json|sig|asc)$") | not)
             | "\(.name)\t\(.digest // "")"' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/tep.tsv"
           ten=() ; bam=() ; viec=() ; hong=0
           while IFS=$'\t' read -r n d; do
@@ -97,7 +101,8 @@ jobs:
             [[ "$PHAN_TICH_LAI" == "true" ]] || continue
             vt -X POST "$API/files/${bam[i]}/analyse"
             case "$ma" in
-              200) viec[i]=$(jq -er '.data.id' "$kq") || viec[i]='loi' ;;
+              200) viec[i]=$(jq -r '.data.id // empty' "$kq") || viec[i]=''
+                   [[ "${viec[i]}" =~ ^[A-Za-z0-9_=-]+$ ]] || viec[i]='loi' ;;
               404) viec[i]='chua-co' ;;
               *) viec[i]='loi' ;;
             esac
@@ -107,7 +112,7 @@ jobs:
           dong=() ; co=0
           for i in "${!ten[@]}"; do
             link="https://www.virustotal.com/gui/file/${bam[i]}"
-            ghi_chu=''
+            ghi_chu='' ; xong=''
             case "${viec[i]}" in
               '') ;;
               chua-co) hong=1; dong+=("| \`${ten[i]}\` | chưa từng quét | - | - |"); continue ;;
@@ -115,23 +120,26 @@ jobs:
               *)
                 while :; do
                   vt "$API/analyses/${viec[i]}"
-                  if [[ "$ma" == 200 && "$(jq -r '.data.attributes.status' "$kq")" == completed ]]; then break; fi
+                  if [[ "$ma" == 200 && "$(jq -r '.data.attributes.status' "$kq")" == completed ]]; then xong=1; break; fi
                   (( $(date +%s) < han )) || { ghi_chu='hết giờ chờ phân tích lại'; break; }
                 done ;;
             esac
-            vt "$API/files/${bam[i]}"
+            # Lượt phân tích đã xong thì đọc số ngay từ nó: hồ sơ tệp có thể chưa kịp cập nhật và còn trả số cũ.
+            [[ -n "$xong" ]] || vt "$API/files/${bam[i]}"
             if [[ "$ma" == 404 ]]; then hong=1; dong+=("| \`${ten[i]}\` | chưa từng quét | - | - |"); continue; fi
             so=''
             if [[ "$ma" == 200 ]]; then
               # Chuỗi đến từ ngoài: chỉ giữ ký tự an toàn cho Markdown và log.
               IFS=$'\t' read -r so tong ngay hang < <(jq -r '
                 def sach: tostring | gsub("[^A-Za-z0-9 ._:!/()-]"; "_") | gsub("//+"; "/") | gsub("www\\."; "www_"; "i") | .[:80];
-                .data.attributes as $a | $a.last_analysis_stats as $s
+                .data.attributes
+                | {s: (.last_analysis_stats // .stats), r: (.last_analysis_results // .results), d: (.last_analysis_date // .date)} as $a
+                | $a.s as $s
                 | (($s.malicious // 0) + ($s.suspicious // 0)) as $co
-                | ([ ($a.last_analysis_results // {}) | to_entries | .[]
+                | ([ ($a.r // {}) | to_entries | .[]
                      | select(.value.category == "malicious" or .value.category == "suspicious")
                      | "\(.key | sach) (\(.value.result // "-" | sach))" ] | sort | join(", ")) as $hang
-                | "\($co)\t\($co + ($s.undetected // 0) + ($s.harmless // 0))\t\($a.last_analysis_date | strftime("%H:%M %d/%m/%Y UTC"))\t\(if $hang == "" then "-" else $hang end)"
+                | "\($co)\t\($co + ($s.undetected // 0) + ($s.harmless // 0))\t\($a.d | strftime("%H:%M %d/%m/%Y UTC"))\t\(if $hang == "" then "-" else $hang end)"
               ' "$kq") || true
             fi
             # Không đọc được số đếm thì là đo hỏng, không bao giờ coi là sạch.
@@ -148,7 +156,7 @@ jobs:
           done
 
           {
-            echo "### VirusTotal đo lại"
+            echo "### VirusTotal đo lại: $TAG"
             echo
             echo "| Tệp | Gắn cờ | Hãng | Phân tích lúc |"
             echo "| --- | --- | --- | --- |"
