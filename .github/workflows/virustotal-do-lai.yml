@@ -20,7 +20,7 @@ name: VirusTotal đo lại (dùng chung)
 #       secrets:
 #         VT_API_KEY: ${{ secrets.VT_API_KEY }}
 #
-# Job XANH nghĩa là đo xong, KHÔNG có nghĩa là hết cờ: xem bảng ở phần tóm tắt hoặc output `flagged`.
+# Job XANH nghĩa là mọi tệp đo được và không hãng nào gắn cờ. Còn cờ hoặc có tệp chưa đo được thì ĐỎ (LO-0118); xem bảng ở phần tóm tắt.
 # Mã băm lấy từ trường `digest` của Release nên không phải tải tệp về. API miễn phí 4 lượt/phút ⇒ giãn 16 giây/lượt.
 
 on:
@@ -148,7 +148,7 @@ jobs:
             fi
             if [[ -n "$ghi_chu" ]]; then hong=1; ngay="$ngay (số cũ: $ghi_chu)"; fi
             if (( so > 0 )); then
-              co=1; echo "::warning::${ten[i]}: $so hãng gắn cờ: $hang"
+              co=1; echo "::error::${ten[i]}: $so hãng gắn cờ: $hang"
             elif (( tong < TOI_THIEU )); then
               hong=1; hang='chưa đủ kết quả'
             fi
@@ -165,4 +165,7 @@ jobs:
           if (( co )); then f=true; elif (( hong )); then f=unknown; else f=false; fi
           echo "flagged=$f" >> "$GITHUB_OUTPUT"
           # Tệp chưa đo được là phép đo hỏng, không được xanh.
-          if (( hong )); then echo "::error::Có tệp chưa đo được, xem bảng."; exit 1; fi
+          if (( hong )); then echo "::error::Có tệp chưa đo được, xem bảng."; fi
+          # Còn cờ cũng đỏ: lượt chạy tay ít người mở bảng (DISTRIBUTION_TRUST.md mục 3.2, LO-0118).
+          if (( co )); then echo "::error::Còn tệp bị gắn cờ, xem bảng."; fi
+          if (( hong || co )); then exit 1; fi

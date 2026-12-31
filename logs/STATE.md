@@ -27,3 +27,4 @@
 - 30/12/2026 - `virustotal.yml` ghi thêm tên hãng và nhận diện của engine gắn cờ (HD-0318); khoá VirusTotal đi qua stdin. Đầu vào/đầu ra không đổi; repo gọi nâng SHA ghim ở lần phát hành kế.
   Kèm sửa lỗi có sẵn: VirusTotal trả 429 rồi 200 ở lượt đọc cuối thì tệp có cờ bị ghi là sạch (thiếu `--fail`); nay thấy cờ là đưa về nháp ngay, số đếm không đọc được thì dừng đỏ.
 - 30/12/2026 - thêm `virustotal-do-lai.yml` (HD-0318): đo lại mọi tệp của một Release trong một lượt, chỉ đọc. Rà độc lập tìm ra đường báo sạch nhầm (máy chủ đứt sau header 200 thì đọc lại số của tệp trước; hồ sơ tệp còn số cũ sau khi phân tích xong), đã sửa. Thử lại 30 kịch bản × 2 chế độ với máy chủ giả, đối chiếu bản cũ và bản mới; chưa chạy với Release thật.
+- 31/12/2026 - `virustotal-do-lai.yml` đỏ khi còn tệp bị gắn cờ (LO-0118 từ tsufiles), trước đó chỉ cảnh báo. Thử với máy chủ giả: sạch thì xanh, còn cờ và đo hỏng thì đỏ. `tsufiles` nâng SHA ghim để nhận.
