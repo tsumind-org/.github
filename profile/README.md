@@ -5,8 +5,8 @@
 <h1 align="center">TsuMIND</h1>
 
 <p align="center">
-  Small, honest open-source tools - Windows first, then Android. Vietnamese-first, data stays on your device, installable with one command.<br>
-  <sub>Phần mềm nhỏ, gọn, mã nguồn mở - tiếng Việt trước tiên, dữ liệu ở trên máy bạn, cài bằng một lệnh.</sub>
+  Small, honest tools - Windows first, then Android. Vietnamese-first, data stays on your device, installable with one command.<br>
+  <sub>Phần mềm nhỏ, gọn - tiếng Việt trước tiên, dữ liệu ở trên máy bạn, cài bằng một lệnh.</sub>
 </p>
 
 <p align="center">
